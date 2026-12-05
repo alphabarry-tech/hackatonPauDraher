@@ -12,10 +12,6 @@ wheels/
 # Notebooks
 .ipynb_checkpoints/
 
-# Données de validation fabriquées (on garde seulement le dossier)
-notre_projet/validation/*
-!notre_projet/validation/.gitkeep
-
 # Sorties des évaluations locales
 evaluation_runs/
 
