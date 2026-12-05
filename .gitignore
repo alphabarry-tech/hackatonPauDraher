@@ -18,3 +18,7 @@ notre_projet/validation/*
 
 # Sorties des évaluations locales
 evaluation_runs/
+
+# Archives de soumission (régénérables)
+*.zip
+notre_projet/soumission/__pycache__/
