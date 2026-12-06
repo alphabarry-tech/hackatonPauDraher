@@ -1,0 +1,31 @@
+{
+  "monotone": true,
+  "composants": [
+    {
+      "fichier": "huber.txt",
+      "hybride": false,
+      "loi": null
+    },
+    {
+      "fichier": "l1.txt",
+      "hybride": false,
+      "loi": null
+    },
+    {
+      "fichier": "hyb_huber.txt",
+      "hybride": true,
+      "loi": {
+        "log_k_cyc": -2.7656731149771727,
+        "Ea_chaud": 39.73098481181002,
+        "log_k_froid": 3.607558984807027,
+        "Ea_froid": 24.48421890685357,
+        "s_soc": 0.7140373500342722,
+        "r_crate": 0.46953722443004986,
+        "b": 0.35292437631358686,
+        "log_k_cal": -1.1395782613399112,
+        "Ea_cal": 27.924659200555777,
+        "s_cal": -2.7746491627418277
+      }
+    }
+  ]
+}

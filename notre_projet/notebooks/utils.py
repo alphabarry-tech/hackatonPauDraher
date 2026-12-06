@@ -121,14 +121,16 @@ def references(X, taux=0.08138605):
 
 class ModeleLGBM:
     """Notre LightGBM actuel, avec la même interface que scikit-learn (fit / predict).
-    Tous les réglages peuvent être changés : ModeleLGBM(VARIABLES, n_arbres=500, num_leaves=63)."""
+    Tous les réglages peuvent être changés : ModeleLGBM(VARIABLES, n_arbres=500, num_leaves=63).
+    monotones={"nouvelle_variable": 1} ajoute des contraintes à celles de methode.py."""
 
-    def __init__(self, variables, n_arbres=N_ARBRES, monotone=True, **reglages):
+    def __init__(self, variables, n_arbres=N_ARBRES, monotone=True, monotones=None, **reglages):
         self.variables = variables
         self.n_arbres = n_arbres
         self.params = {**PARAMS, "num_threads": 8, **reglages}
         if monotone:
-            self.params["monotone_constraints"] = [MONOTONES.get(v, 0) for v in variables]
+            contraintes = {**MONOTONES, **(monotones or {})}
+            self.params["monotone_constraints"] = [contraintes.get(v, 0) for v in variables]
             self.params.setdefault("monotone_constraints_method", "basic")
 
     def fit(self, X, y, sample_weight=None):
@@ -174,36 +176,69 @@ def plis_par_cellule(X, n_plis=5, graine=0):
     return X["cell_id"].map(pli).to_numpy()
 
 
+def biais_macro(X, soh_predit):
+    """Biais du juge : (SoH prédit - vrai SoH) moyen par cellule, puis moyenne sur les cellules.
+    Positif = le modèle est trop optimiste (il sous-estime la baisse)."""
+    ecart = pd.Series(np.asarray(soh_predit, dtype=float), index=X.index) - X["soh_cible"]
+    return ecart.groupby(X["cell_id"]).mean().mean()
+
+
 def validation_croisee(fabrique, X, variables, n_plis=5, graine=0, nom="modèle"):
     """Validation croisée par cellules entières sur X (normalement X_ent : jamais le test).
-    Renvoie un tableau : score de chaque pli, puis la moyenne et l'écart-type."""
+    Renvoie un tableau : score de chaque pli, puis la moyenne et l'écart-type.
+    Les SoH prédits hors pli (chaque paire prédite par le modèle qui ne l'a pas vue)
+    sont gardés dans res.attrs["soh_hors_pli"], pour les analyser ensuite."""
     plis = plis_par_cellule(X, n_plis, graine)
+    hors_pli = np.full(len(X), np.nan)
     lignes = []
     for k in range(n_plis):
         debut = time.time()
         ent, val = X[plis != k], X[plis == k]
         soh = entrainer_et_predire(fabrique, ent, val, variables)
+        hors_pli[plis == k] = soh
         score, par_domaine = mae_macro(val, soh)
-        lignes.append({"pli": k + 1, "MAE macro": score, **par_domaine.rename(nom_court).to_dict(),
+        lignes.append({"pli": k + 1, "MAE macro": score, "biais": biais_macro(val, soh),
+                       **par_domaine.rename(nom_court).to_dict(),
                        "cellules": val["cell_id"].nunique(), "secondes": round(time.time() - debut)})
         print(f"  {nom} · pli {k + 1}/{n_plis} : {score:.3f}  ({lignes[-1]['secondes']} s)")
     res = pd.DataFrame(lignes).set_index("pli")
     res.loc["moyenne"] = res.mean()
     res.loc["écart-type"] = res.iloc[:n_plis].std()
     print(f"  {nom} · moyenne : {res.loc['moyenne', 'MAE macro']:.3f} ± {res.loc['écart-type', 'MAE macro']:.3f}")
-    return res.round(3)
+    res = res.round(3)
+    res.attrs["soh_hors_pli"] = hors_pli
+    return res
 
 
-def comparer(fabriques, X, variables, n_plis=5, graine=0):
+def comparer(fabriques, X, variables, n_plis=5, graine=0, predictions=None):
     """fabriques = {nom: fabrique}. Même découpage pour tous les modèles : comparaison équitable.
-    Renvoie un tableau résumé (une ligne par modèle) trié du meilleur au moins bon."""
+    Renvoie un tableau résumé (une ligne par modèle) trié du meilleur au moins bon.
+    Si on passe un dictionnaire predictions={}, il est rempli avec {nom: SoH prédits hors pli}."""
     resume = {}
     for nom, fabrique in fabriques.items():
         res = validation_croisee(fabrique, X, variables, n_plis, graine, nom=nom)
+        if predictions is not None:
+            predictions[nom] = res.attrs["soh_hors_pli"]
         resume[nom] = {"MAE macro (moyenne)": res.loc["moyenne", "MAE macro"],
                        "écart-type": res.loc["écart-type", "MAE macro"],
+                       "biais": res.loc["moyenne", "biais"],
                        **{d: res.loc["moyenne", d] for d in COULEURS_DOMAINES if d in res.columns}}
     return pd.DataFrame(resume).T.sort_values("MAE macro (moyenne)")
+
+
+def tableau_horizon(predictions, X, bornes=(0, 100, 250, 500, 1000, 2000, 6000)):
+    """Erreur et biais (comme le juge : par cellule puis moyenne) par tranche d'horizon,
+    avec la part du score que pèse chaque tranche."""
+    tranche = pd.cut(X["horizon"], list(bornes))
+    part = X.groupby(tranche, observed=True)["poids"].sum() / X["poids"].sum()
+    res = pd.DataFrame({"part du score (%)": 100 * part,
+                        "cellules": X.groupby(tranche, observed=True)["cell_id"].nunique()})
+    for nom, soh in predictions.items():
+        ecart = pd.Series(np.asarray(soh, dtype=float), index=X.index) - X["soh_cible"]
+        par = lambda s: s.groupby([tranche, X["cell_id"]], observed=True).mean().groupby(level=0, observed=True).mean()
+        res[f"{nom} · erreur"] = par(ecart.abs())
+        res[f"{nom} · biais"] = par(ecart)
+    return res.round(2)
 
 
 def domaine_inconnu(fabrique, X_ent, X_test, variables):
@@ -250,7 +285,7 @@ def tracer_courbes(soh_predit, X, df, cellules=None, parts=(0.1, 0.4, 0.7)):
         for part in parts:
             p_o = p_c[p_c["i_origine"] == origines[int(part * (len(origines) - 1))]]
             ax.plot(p_o["efc_cible"], p_o["soh_predit"], lw=1.8, label=f"depuis {p_o['efc_origine'].iloc[0]:.0f} EFC")
-            ax.scatter([p_o["efc_origine"].iloc[0]], [p_o["soh_last_cu"].iloc[0]], color="black", s=25, zorder=4)
+            ax.scatter([p_o["efc_last_cu"].iloc[0]], [p_o["soh_last_cu"].iloc[0]], color="black", s=25, zorder=4)
         erreur = (p_c["soh_cible"] - p_c["soh_predit"]).abs().mean()
         ax.set(xlabel="EFC", ylabel="SoH (%)", title=f"{nom_court(p_c['domain_id'].iloc[0])} · erreur {erreur:.2f} pts")
         ax.grid(alpha=0.3)

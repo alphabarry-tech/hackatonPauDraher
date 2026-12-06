@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prévision du SoH des cellules</title>
+<style>
+  :root {
+    --fond: #f6f7f9; --carte: #ffffff; --texte: #1c2733; --doux: #5f6c7b; --trait: #dde2e8;
+    --bleu: #1f5a96; --reel: #9aa5b1; --cu: #1c2733; --ok: #2e7d4f; --moyen: #b7791f; --fort: #b33a3a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--texte); background: var(--fond); font-size: 14px; }
+  header { padding: 14px 24px; background: var(--carte); border-bottom: 1px solid var(--trait); display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0; }
+  header .info { color: var(--doux); font-size: 13px; }
+  main { display: grid; grid-template-columns: 330px 1fr; gap: 16px; padding: 16px 24px; }
+  .carte { background: var(--carte); border: 1px solid var(--trait); border-radius: 8px; }
+  #liste { max-height: calc(100vh - 100px); overflow: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { position: sticky; top: 0; background: var(--carte); text-align: left; font-weight: 600; color: var(--doux); padding: 8px 6px; border-bottom: 1px solid var(--trait); cursor: pointer; user-select: none; white-space: nowrap; }
+  th:hover { color: var(--texte); }
+  td { padding: 6px; border-bottom: 1px solid #eef1f4; white-space: nowrap; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: #f1f5f9; }
+  tbody tr.choisie { background: #e6eef7; }
+  .pastille { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
+  .droite { display: grid; grid-template-rows: auto auto; gap: 16px; }
+  .entete-graphe { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px 0; flex-wrap: wrap; gap: 10px; }
+  .entete-graphe h2 { font-size: 16px; margin: 0; }
+  .entete-graphe .sous { color: var(--doux); font-size: 13px; }
+  svg { display: block; width: 100%; height: auto; }
+  .axe text { fill: var(--doux); font-size: 12px; }
+  .axe line, .axe path { stroke: var(--trait); }
+  .commandes { display: flex; align-items: center; gap: 14px; padding: 0 16px 14px; flex-wrap: wrap; }
+  .commandes label { color: var(--doux); }
+  input[type=range] { width: 340px; accent-color: var(--bleu); }
+  .bloc-indicateurs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  .indicateur { padding: 12px 16px; }
+  .indicateur .titre { color: var(--doux); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .indicateur .valeur { font-size: 22px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .indicateur .detail { color: var(--doux); font-size: 12px; margin-top: 2px; }
+  .alerte { padding: 10px 16px; border-left: 4px solid var(--fort); background: #fbeeee; border-radius: 6px; font-size: 13px; }
+  .alerte.moyen { border-color: var(--moyen); background: #fbf4e6; }
+  .alerte.ok { border-color: var(--ok); background: #eaf5ee; }
+  .legende { display: flex; gap: 16px; color: var(--doux); font-size: 12px; flex-wrap: wrap; }
+  .legende span::before { content: ""; display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 5px; background: var(--c); }
+  .legende span.point::before { width: 8px; height: 8px; border-radius: 50%; }
+  footer { color: var(--doux); font-size: 12px; padding: 0 24px 16px; }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } .bloc-indicateurs { grid-template-columns: repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Prévision de l'état de santé (SoH) des cellules</h1>
+  <span class="info" id="infos"></span>
+</header>
+
+<main>
+  <section class="carte" id="liste">
+    <table>
+      <thead><tr>
+        <th data-tri="id">Cellule</th><th data-tri="type">Type</th>
+        <th data-tri="t_moy" class="num">T moy.</th><th data-tri="efc_max" class="num">EFC</th>
+        <th data-tri="risque_max" class="num">Risque</th><th data-tri="erreur" class="num">Erreur</th>
+      </tr></thead>
+      <tbody id="lignes"></tbody>
+    </table>
+  </section>
+
+  <section class="droite">
+    <div class="carte">
+      <div class="entete-graphe">
+        <div><h2 id="titre-cellule"></h2><div class="sous" id="sous-titre"></div></div>
+        <div class="legende">
+          <span style="--c: var(--reel)">SoH réel</span>
+          <span class="point" style="--c: var(--cu)">Check-up mesuré</span>
+          <span style="--c: var(--bleu)">Prévision</span>
+        </div>
+      </div>
+      <svg id="graphe" viewBox="0 0 900 380" role="img" aria-label="Courbe de SoH réelle et prévue"></svg>
+      <div class="commandes">
+        <label for="origine">Moment de la prévision</label>
+        <input type="range" id="origine" min="0" max="0" step="1" value="0">
+        <span id="txt-origine"></span>
+        <label><input type="checkbox" id="cacher-futur"> Cacher le futur réel (situation réelle)</label>
+      </div>
+    </div>
+
+    <div class="bloc-indicateurs">
+      <div class="carte indicateur"><div class="titre">Dernier check-up</div><div class="valeur" id="v-cu"></div><div class="detail" id="d-cu"></div></div>
+      <div class="carte indicateur"><div class="titre">SoH prévu</div><div class="valeur" id="v-prev"></div><div class="detail" id="d-prev"></div></div>
+      <div class="carte indicateur"><div class="titre">Conditions récentes</div><div class="valeur" id="v-cond"></div><div class="detail" id="d-cond"></div></div>
+      <div class="carte indicateur"><div class="titre">Erreur de cette prévision</div><div class="valeur" id="v-err"></div><div class="detail">écart moyen avec le SoH réel</div></div>
+    </div>
+    <div class="alerte" id="alerte"></div>
+  </section>
+</main>
+<footer id="pied"></footer>
+
+<script src="donnees.js"></script>
+<script>
+const D = window.DONNEES;
+const COULEURS_TYPE = { b346: "#1f5a96", d18b: "#b7791f", e304: "#2e7d4f" };
+const fmt = (v, n = 1) => v == null ? "–" : v.toLocaleString("fr-FR", { minimumFractionDigits: n, maximumFractionDigits: n });
+
+// Niveau de risque de dépôt de lithium : C-rate × degrés sous 25 °C
+function niveau(r) {
+  if (r >= 5) return { nom: "élevé", classe: "", couleur: "var(--fort)" };
+  if (r >= 1) return { nom: "modéré", classe: "moyen", couleur: "var(--moyen)" };
+  return { nom: "faible", classe: "ok", couleur: "var(--ok)" };
+}
+
+document.getElementById("infos").textContent =
+  `${D.infos.n_cellules} cellules jamais vues à l'entraînement · modèle ${D.infos.modele} · erreur moyenne ${fmt(D.infos.mae_macro, 2)} point de SoH`;
+document.getElementById("pied").textContent =
+  `Modèle entraîné sur ${D.infos.entrainement}. Prévisions faites comme le juge : à partir de l'historique réel jusqu'au moment choisi, sans réutiliser de prévision. ` +
+  `Risque = C-rate récent × degrés sous 25 °C (faible < 1, modéré 1 à 5, élevé ≥ 5).`;
+
+// ---------------------------------------------------------------- liste des cellules
+let tri = { cle: "erreur", sens: -1 };
+let choisie = 0;
+function remplirListe() {
+  const ordre = D.cellules.map((c, i) => i).sort((a, b) => {
+    const x = D.cellules[a][tri.cle], y = D.cellules[b][tri.cle];
+    return (x > y ? 1 : x < y ? -1 : 0) * tri.sens;
+  });
+  document.getElementById("lignes").innerHTML = ordre.map(i => {
+    const c = D.cellules[i], n = niveau(c.risque_max);
+    return `<tr data-i="${i}" class="${i === choisie ? "choisie" : ""}">
+      <td>${c.id}</td><td><span class="pastille" style="background:${COULEURS_TYPE[c.type] || "#888"}"></span>${c.type}</td>
+      <td class="num">${fmt(c.t_moy)} °C</td><td class="num">${fmt(c.efc_max, 0)}</td>
+      <td class="num" style="color:${n.couleur}">${n.nom}</td><td class="num">${fmt(c.erreur, 2)}</td></tr>`;
+  }).join("");
+}
+document.getElementById("lignes").addEventListener("click", e => {
+  const tr = e.target.closest("tr"); if (!tr) return;
+  choisir(+tr.dataset.i);
+});
+document.querySelectorAll("th").forEach(th => th.addEventListener("click", () => {
+  const cle = th.dataset.tri;
+  tri = { cle, sens: tri.cle === cle ? -tri.sens : (cle === "id" || cle === "type" ? 1 : -1) };
+  remplirListe();
+}));
+
+// ---------------------------------------------------------------- graphe
+const L = 900, H = 380, M = { g: 52, d: 18, h: 16, b: 40 };
+const svg = document.getElementById("graphe");
+const el = (nom, attrs, parent = svg) => {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", nom);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  parent.appendChild(e); return e;
+};
+function graduations(min, max, n) {
+  const pas = Math.pow(10, Math.floor(Math.log10((max - min) / n)));
+  const p = [1, 2, 5, 10].map(k => k * pas).find(k => (max - min) / k <= n);
+  const t = []; for (let v = Math.ceil(min / p) * p; v <= max + 1e-9; v += p) t.push(+v.toFixed(6));
+  return t;
+}
+function interpole(xs, ys, x) {
+  if (x <= xs[0]) return ys[0];
+  for (let i = 1; i < xs.length; i++) if (xs[i] >= x) {
+    const t = (x - xs[i - 1]) / (xs[i] - xs[i - 1]); return ys[i - 1] + t * (ys[i] - ys[i - 1]);
+  }
+  return null;
+}
+
+function dessiner() {
+  const c = D.cellules[choisie];
+  const o = c.origines[+document.getElementById("origine").value];
+  const cacher = document.getElementById("cacher-futur").checked;
+  svg.innerHTML = "";
+  const tousSoh = c.courbe_soh.concat(c.cu_soh, o.soh_predit).filter(v => v != null);
+  const yMin = Math.floor(Math.min(...tousSoh) / 5) * 5 - 2, yMax = 101;
+  const xMax = c.efc_max * 1.02;
+  const X = v => M.g + v / xMax * (L - M.g - M.d);
+  const Y = v => M.h + (yMax - v) / (yMax - yMin) * (H - M.h - M.b);
+
+  const axe = el("g", { class: "axe" });
+  graduations(yMin, yMax, 6).forEach(v => {
+    el("line", { x1: M.g, x2: L - M.d, y1: Y(v), y2: Y(v) }, axe);
+    el("text", { x: M.g - 8, y: Y(v) + 4, "text-anchor": "end" }, axe).textContent = v + " %";
+  });
+  graduations(0, xMax, 8).forEach(v => {
+    el("text", { x: X(v), y: H - M.b + 18, "text-anchor": "middle" }, axe).textContent = v;
+  });
+  el("text", { x: (L + M.g) / 2, y: H - 4, "text-anchor": "middle" }, axe).textContent = "EFC (cycles équivalents complets)";
+
+  // seuil de fin de vie courant : 80 %
+  if (yMin < 80) {
+    el("line", { x1: M.g, x2: L - M.d, y1: Y(80), y2: Y(80), stroke: "#c9d1da", "stroke-dasharray": "4 4" });
+    el("text", { x: L - M.d - 4, y: Y(80) - 5, "text-anchor": "end", fill: "#8a96a3", "font-size": 11 }).textContent = "80 %";
+  }
+
+  // zone future
+  el("rect", { x: X(o.efc), y: M.h, width: L - M.d - X(o.efc), height: H - M.h - M.b, fill: "#eef3f8", opacity: 0.6 });
+  el("line", { x1: X(o.efc), x2: X(o.efc), y1: M.h, y2: H - M.b, stroke: "#7d8a98", "stroke-dasharray": "3 3" });
+  el("text", { x: X(o.efc) + 6, y: M.h + 14, fill: "#5f6c7b", "font-size": 12 }).textContent = "maintenant";
+
+  // courbe réelle : passé plein, futur clair (ou caché)
+  const pts = c.courbe_efc.map((x, i) => [x, c.courbe_soh[i]]).filter(p => p[1] != null);
+  const chemin = ps => ps.map((p, i) => (i ? "L" : "M") + X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join("");
+  el("path", { d: chemin(pts.filter(p => p[0] <= o.efc)), fill: "none", stroke: "var(--reel)", "stroke-width": 3 });
+  if (!cacher) el("path", { d: chemin(pts.filter(p => p[0] >= o.efc)), fill: "none", stroke: "var(--reel)", "stroke-width": 2, "stroke-dasharray": "5 4" });
+
+  // check-ups (seulement ceux déjà mesurés si le futur est caché)
+  c.cu_efc.forEach((x, i) => {
+    if (cacher && x > o.efc) return;
+    el("circle", { cx: X(x), cy: Y(c.cu_soh[i]), r: x <= o.efc ? 4 : 3, fill: x <= o.efc ? "var(--cu)" : "#9aa5b1" });
+  });
+
+  // prévision : part du dernier check-up connu
+  const pred = [[o.efc_cu, o.soh_cu]].concat(o.efc_cible.map((x, i) => [x, o.soh_predit[i]]));
+  el("path", { d: chemin(pred), fill: "none", stroke: "var(--bleu)", "stroke-width": 2.5 });
+  el("circle", { cx: X(o.efc_cu), cy: Y(o.soh_cu), r: 6, fill: "none", stroke: "var(--bleu)", "stroke-width": 2 });
+
+  // textes
+  document.getElementById("titre-cellule").textContent = `Cellule ${c.id} · type ${c.type}`;
+  document.getElementById("sous-titre").textContent =
+    `${fmt(c.t_moy)} °C en moyenne · ${fmt(c.efc_max, 0)} EFC testés · SoH final ${fmt(c.soh_fin)} %`;
+  document.getElementById("txt-origine").textContent = `${fmt(o.efc, 0)} EFC`;
+  document.getElementById("v-cu").textContent = `${fmt(o.soh_cu)} %`;
+  document.getElementById("d-cu").textContent = `à ${fmt(o.efc_cu, 0)} EFC (il y a ${fmt(o.efc - o.efc_cu, 0)} EFC)`;
+  const h = [100, 250, 500].map(d => ({ d, v: interpole(o.efc_cible, o.soh_predit, o.efc + d) }));
+  const premier = h.find(x => x.v != null) || { d: 0, v: o.soh_predit[o.soh_predit.length - 1] };
+  document.getElementById("v-prev").textContent = `${fmt(premier.v)} %`;
+  document.getElementById("d-prev").textContent = h.filter(x => x.v != null).map(x => `+${x.d} EFC : ${fmt(x.v)} %`).join(" · ") || "fin de l'essai";
+  document.getElementById("v-cond").textContent = `${fmt(o.t)} °C · ${fmt(o.c_rate, 2)} C`;
+  const n = niveau(o.risque);
+  document.getElementById("d-cond").innerHTML = `risque de dépôt de lithium : <b style="color:${n.couleur}">${n.nom}</b> (${fmt(o.risque, 1)})`;
+  document.getElementById("v-err").textContent = cacher ? "?" : `${fmt(o.erreur, 2)} pt`;
+
+  const alerte = document.getElementById("alerte");
+  alerte.className = "alerte " + n.classe;
+  alerte.innerHTML = n.nom === "élevé"
+    ? "<b>Prévision à prendre avec prudence.</b> Froid et courant fort : c'est là que le modèle se trompe le plus, et des chutes brutales peuvent survenir entre deux check-ups. Rapprocher le prochain check-up."
+    : n.nom === "modéré"
+    ? "<b>Fiabilité moyenne.</b> Conditions un peu froides pour ce courant : surveiller l'écart au prochain check-up."
+    : "<b>Conditions favorables.</b> Température et courant dans la zone où le modèle est le plus fiable.";
+}
+
+function choisir(i) {
+  choisie = i;
+  const c = D.cellules[i], r = document.getElementById("origine");
+  r.max = c.origines.length - 1;
+  r.value = Math.min(Math.floor(c.origines.length / 3), c.origines.length - 1);
+  remplirListe(); dessiner();
+}
+document.getElementById("origine").addEventListener("input", dessiner);
+document.getElementById("cacher-futur").addEventListener("change", dessiner);
+document.addEventListener("keydown", e => {
+  const r = document.getElementById("origine");
+  if (e.key === "ArrowRight") { r.value = Math.min(+r.value + 1, +r.max); dessiner(); }
+  if (e.key === "ArrowLeft") { r.value = Math.max(+r.value - 1, 0); dessiner(); }
+});
+
+const pire = D.cellules.reduce((m, c, i) => c.erreur > D.cellules[m].erreur ? i : m, 0);
+choisir(pire);
+</script>
+</body>
+</html>
