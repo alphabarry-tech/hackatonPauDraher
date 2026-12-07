@@ -1,7 +1,7 @@
 [project]
 name = "hackatoniapau"
 version = "0.1.0"
-description = "Add your description here"
+description = "Prédiction du vieillissement (SoH) de batteries lithium-ion : LightGBM + loi physique, Data Challenge IA PAU 2026 (Daher)"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
